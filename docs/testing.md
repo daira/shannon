@@ -28,6 +28,7 @@ Shannon ships several hook scripts in `hooks/`:
 - `check-memory-synthesis.sh` — `PreToolUse` hook that fires on `Write|Edit` and injects a synthesis-check reminder when the target path looks like a memory file.
 - `check-tmp-path.sh` — `PreToolUse` hook for the `Bash` tool that reminds the agent about path conventions, in particular not to use the global `/tmp`.
 - `check-portable-commands.sh` — `PreToolUse` hook for the `Bash` tool that denies a command invoking, in command position, a platform-native tool from a native/preferred table (seeded with `sed`/`gsed`) when the preferred implementation is installed under another name and is a different binary.
+- `check-heredoc.sh` — `PreToolUse` hook for the `Bash` tool that denies a command with more than one here-document, denies an unquoted here-document whose body contains a backtick or `$(`, and reminds when a command follows a here-document's terminator.
 - `session-start.sh` — `SessionStart` / `PostCompact` hook that emits the memory-re-read reminder and reports the corpus size.
 - `save-session.sh` — `PreCompact` hook that snapshots the current transcript to `<project>/keep/`.
 
@@ -122,6 +123,50 @@ The script inspects `.tool_input.command` for an invocation, in command position
 
 Known limitation, not tested: a heredoc body line that begins with the tool name is indistinguishable from a command line and is denied.
 
+### `check-heredoc.sh`
+
+The script inspects `.tool_input.command` for here-documents and makes three checks. More than one here-document in a command is denied. An unquoted here-document whose body contains a backtick or `$(` is denied. A command on a line after a here-document's terminator draws an `additionalContext` reminder. Several here-documents are reported before an unquoted one, and a denial replaces the reminder. In the table, each command is shown with its lines separated by ` ⏎ `.
+
+| Case | `.tool_input.command` | Expected |
+|---|---|---|
+| No here-document | `git status && echo done` | exit 0, no output |
+| One quoted here-document, continuation on its own line | `python3 - <<'EOF' && echo ok ⏎ print(1) ⏎ EOF` | exit 0, no output |
+| Here-strings | `cat <<< "one" ⏎ cat <<< "two"` | exit 0, no output |
+| Shifts inside arithmetic | `echo $((1 << 4)) ⏎ echo $((2 << 3))` | exit 0, no output |
+| `<<` inside single quotes | `echo 'a << b' ⏎ echo 'c << d'` | exit 0, no output |
+| `<<` in comments | `echo one # see <<EOF below ⏎ echo two # and <<EOF again` | exit 0, no output |
+| `<<` inside a body | `cat <<'EOF' ⏎ use cat <<INNER to nest ⏎ EOF` | exit 0, no output |
+| A line that only closes a command substitution | `git commit -m "$(cat <<'EOF' ⏎ subject ⏎ EOF ⏎ )"` | exit 0, no output |
+| A closer that then continues the chain | `(cat <<'EOF' ⏎ body ⏎ EOF ⏎ ) && echo next` | exit 0, no output |
+| A blank line and a comment after the terminator | `cat <<'EOF' ⏎ body ⏎ EOF ⏎ ⏎ # done` | exit 0, no output |
+| An indented comment holding quotes and parentheses, after the terminator | `cat <<'EOF' ⏎ body ⏎ EOF ⏎ ␣␣␣# (see "notes") it's done; then stop` | exit 0, no output |
+| Unquoted, with a plain variable in the body | `cat <<EOF ⏎ home is $HOME ⏎ EOF` | exit 0, no output |
+| Quoted, with a backtick and `$(` in the body | `cat <<'EOF' ⏎ run `` `make` `` and $(date) ⏎ EOF` | exit 0, no output |
+| A terminator-looking line inside a quoted string | `echo "first ⏎ EOF ⏎ last" && cat <<'EOF' ⏎ body ⏎ EOF` | exit 0, no output |
+| `<<` inside `$'…'` strings with an escaped quote | `printf $'it\'s a << b\n' && printf $'c\'d << e\n'` | exit 0, no output |
+| A line continuation before the body | `cat <<'EOF' \ ⏎ && echo ok ⏎ body ⏎ EOF` | exit 0, no output |
+| A second here-document on a continued line | `cat <<'A' \ ⏎ && cat <<'B' ⏎ one ⏎ A ⏎ two ⏎ B` | deny |
+| Two here-documents, one after the other | `cat <<'A' ⏎ one ⏎ A ⏎ cat <<'B' ⏎ two ⏎ B` | deny, naming 2 here-documents |
+| Two here-documents opened on one line | `cat <<'A' && cat <<'B' ⏎ one ⏎ A ⏎ two ⏎ B` | deny |
+| One inside a command substitution, one after | `git commit -m "$(cat <<'EOF' ⏎ subject ⏎ EOF ⏎ )" && python3 - <<'PY' ⏎ print(1) ⏎ PY` | deny |
+| `<<-` with tabs before each terminator | `cat <<-A ⏎ ⇥one ⏎ ⇥A ⏎ cat <<-B ⏎ ⇥two ⏎ ⇥B` | deny |
+| Several, of which one is unquoted and expands | `cat <<A ⏎ `` `one` `` ⏎ A ⏎ cat <<'B' ⏎ two ⏎ B` | deny, for the number of here-documents |
+| A command after the terminator | `python3 - <<'EOF' && echo ok ⏎ raise SystemExit(1) ⏎ EOF ⏎ rm -f input.txt` | reminder naming `rm -f input.txt` |
+| A command after a closing line | `git commit -m "$(cat <<'EOF' ⏎ subject ⏎ EOF ⏎ )" ⏎ git push` | reminder naming `git push` |
+| A command after a blank line and a comment | `cat <<'EOF' ⏎ body ⏎ EOF ⏎ ⏎ # next ⏎ echo after` | reminder naming `echo after` |
+| A reminder whose line holds quotes | `cat <<'EOF' ⏎ body ⏎ EOF ⏎ echo "quoted \"text\""` | reminder that parses as JSON |
+| Unquoted, with a backtick in the body | `cat >> notes.md <<EOF ⏎ ran `` `make test` `` today ⏎ EOF` | deny, naming the terminator `EOF` |
+| Unquoted, with `$(` in the body | `cat <<EOF ⏎ now: $(date) ⏎ EOF` | deny |
+| Unquoted `<<-`, with a backtick in the body | `cat <<-EOF ⏎ ⇥ran `` `make` `` ⏎ ⇥EOF` | deny |
+| A double-quoted terminator | `cat <<"EOF" ⏎ ran `` `make` `` ⏎ EOF` | exit 0, no output |
+| A backslash-quoted terminator | `cat <<\EOF ⏎ ran `` `make` `` ⏎ EOF` | exit 0, no output |
+| A backtick on the command line only | ``echo `date` && cat <<EOF ⏎ plain body ⏎ EOF`` | exit 0, no output |
+| Unquoted and expanding, with a command after it | `cat <<EOF ⏎ ran `` `make` `` ⏎ EOF ⏎ echo after` | deny, and no reminder |
+| Missing `command` field | `{"tool_input":{}}` | exit 0, no output |
+| Malformed JSON on stdin | `not json` | exit 0, no output (must never block the Bash tool) |
+
+Known limitations, not tested: a `case` pattern's closing parenthesis is taken for the end of a subshell, which matters only if a here-document follows it inside double quotes; a here-document inside a backtick substitution within double quotes is not seen; and two subshells opened together, as `((`, are taken for arithmetic, so a here-document inside them is not seen.
+
 ### `session-start.sh`
 
 | Case | Setup | Expected |
@@ -188,6 +233,7 @@ shannon/
 │   ├── check-memory-synthesis.bats
 │   ├── check-tmp-path.bats
 │   ├── check-portable-commands.bats
+│   ├── check-heredoc.bats
 │   ├── install.bats
 │   ├── long-sentences.bats
 │   ├── rewrap-check.bats
@@ -201,7 +247,7 @@ shannon/
         └── test.yml
 ```
 
-`check-memory-synthesis.bats`, `check-tmp-path.bats`, and `check-portable-commands.bats` use inline payloads (no fixture files); the last builds its stub-and-symlink PATH in `setup()` under `$BATS_TEST_TMPDIR`. `session-start.bats` builds its memory-corpus and project-context directories dynamically in `setup()`, scoped to `$BATS_TEST_TMPDIR` and shrunk via `SHANNON_CONTEXT_SIZE=1000`. `install.bats` runs the installer against a per-test `CLAUDE_DIR` under `$BATS_TEST_TMPDIR`. `rewrap-check.bats` commits each case in a fresh git repository under `$BATS_TEST_TMPDIR`, edits it, and runs the script on the edit. `long-sentences.bats` feeds prose on standard input. Only `save-session.bats` needs a checked-in fixture (`valid-transcript.jsonl`) so the round-trip can be verified deterministically.
+`check-memory-synthesis.bats`, `check-tmp-path.bats`, `check-heredoc.bats`, and `check-portable-commands.bats` use inline payloads (no fixture files); the last builds its stub-and-symlink PATH in `setup()` under `$BATS_TEST_TMPDIR`. `session-start.bats` builds its memory-corpus and project-context directories dynamically in `setup()`, scoped to `$BATS_TEST_TMPDIR` and shrunk via `SHANNON_CONTEXT_SIZE=1000`. `install.bats` runs the installer against a per-test `CLAUDE_DIR` under `$BATS_TEST_TMPDIR`. `rewrap-check.bats` commits each case in a fresh git repository under `$BATS_TEST_TMPDIR`, edits it, and runs the script on the edit. `long-sentences.bats` feeds prose on standard input. Only `save-session.bats` needs a checked-in fixture (`valid-transcript.jsonl`) so the round-trip can be verified deterministically.
 
 ## CI
 
