@@ -1,6 +1,6 @@
 ---
 name: Quote every heredoc that carries prose, and review shell scripts and nested layers for quoting
-description: Any heredoc in a tool command whose body is prose, such as working notes, a commit message, a PR body, or a review draft, gets a quoted terminator (`<<'EOF'`), in which backticks and `$` are written bare and a backslash becomes literal. An unquoted heredoc runs every backtick span and `$(…)` in the body as a command: one that appended working notes ran the `jj git push` and `lake build` commands quoted in them. A value to compute, such as the time, goes in a variable before the heredoc and is printed outside the body; or the prose goes through the Write or Edit tool, which no shell sees. Review shell scripts for quoting before committing: run shellcheck, then check each expansion. Where one language is nested in another (a script in a heredoc of another script, Makefile recipes, GitHub Actions `${{ }}` expressions, m4, `bash -c` strings), list the layers that the code passes through and check its quoting at each. Chain steps with `&&`, run a pipeline whose status matters as `(set -o pipefail && …)`, wire a check that gates a mutation to it with `&&` (`check; mutate` mutates regardless), and give a conclusion drawn from empty output a positive control.
+description: Any heredoc in a tool command whose body is prose, such as working notes, a commit message, a PR body, or a review draft, gets a quoted terminator (`<<'EOF'`), in which backticks and `$` are written bare and a backslash becomes literal. An unquoted heredoc runs every backtick span and `$(…)` in the body as a command: one that appended working notes ran the `jj git push` and `lake build` commands quoted in them. A value to compute, such as the time, goes in a variable before the heredoc and is printed outside the body; or the prose goes through the Write or Edit tool, which no shell sees. Review shell scripts for quoting before committing: run shellcheck, then check each expansion; a clean shellcheck and passing tests are the cue to start that reading, not the end of the review. Where one language is nested in another (a script in a heredoc of another script, Makefile recipes, GitHub Actions `${{ }}` expressions, m4, `bash -c` strings, a script that parses another language's text), list the layers that the code passes through and check its quoting at each. Chain steps with `&&`, run a pipeline whose status matters as `(set -o pipefail && …)`, wire a check that gates a mutation to it with `&&` (`check; mutate` mutates regardless), and give a conclusion drawn from empty output a positive control.
 core: true
 type: feedback
 ---
@@ -8,6 +8,11 @@ type: feedback
 When creating or editing shell scripts that will be committed, review them for quoting first.
 Unquoted variables cause word-splitting and globbing bugs that are easy to miss, especially in
 scripts that handle file paths or branch names.
+
+**The moment to do it is when `shellcheck` comes back clean and the tests pass.** That feels like
+the end of the review, and it is the start of the part that only reading can do. A new hook script
+was once committed at that point; the reading, done only when the user asked for it, found three
+defects.
 
 **How to apply:** run `shellcheck <script>` where it is installed and fix what it reports, then scan
 every use of `$VAR` and `$(...)` for whether it needs double-quoting, since shellcheck does not see
@@ -35,6 +40,10 @@ For example:
   it as `"$VAR"`; workflow linters flag this as template injection.
 - **m4,** as in autoconf scripts. Its quotes are `` ` `` and `'`, `$1` to `$9` are macro
   arguments, and `#` starts a comment, so shell code in a macro body can change meaning.
+- **A script that parses or generates another language's text,** such as a hook that scans shell
+  commands. Before writing the scanner, list that language's quoting forms, and give each a test.
+  For shell they are `'…'`, `"…"`, `$'…'` (in which a backslash escapes), a backslash, a line
+  continuation, backticks, `$(…)`, and here-documents.
 - **Command strings run by another program:** `bash -c '…'`, `ssh host '…'`, `find … -exec sh -c`,
   `xargs`, and a Python, awk, or jq program inside a shell string.
 
