@@ -1,6 +1,6 @@
 ---
 name: Git safety — don't lose the user's work, stage files by name, and rewrite history with the right tool
-description: Before `reset --hard`, `stash -u`, `stash drop`, `rm`, or `checkout <ref> -- <file>`, check what would be lost; run `git clean -f`/`-x`/`-X` only after showing the dry run and getting the user's confirmation. Name every file in `git add`, never `.`, `-A`, a directory, or a glob, and check each file's own diff first. To edit past commits, make fixup commits and fold them in with `GIT_SEQUENCE_EDITOR=true GIT_EDITOR=true git rebase -i --autosquash <parent>`; never detach, amend, and `rebase --onto`. To change only a message, use `git revise <id> -m <message>`. When one patch of a `git am` series fails, `git am --abort` rewinds the whole series, so use `--skip` or `--quit` to keep the patches already applied. At a conflict stop, resolve and `--continue`, never `--amend`; regenerate a conflicted generated file rather than merging it by hand; never script a loop over stops. Check the branch and a clean tree first, and the commit count afterwards. Run background git work in a separate clone, and never delete a live lock file. In a repository that you only consult rather than work on, change nothing, not even with `git fetch`. After merging or rebasing a branch whose base predates a change that renamed or closed the block its hunks extend (an unreleased changelog section released since), read the merged file around those hunks: git places a hunk by its context lines, so it can apply cleanly into the wrong block, invisibly to review.
+description: Before `reset --hard`, `stash -u`, `stash drop`, `rm`, or `checkout <ref> -- <file>`, check what would be lost; run `git clean -f`/`-x`/`-X` only after showing the dry run and getting the user's confirmation. Name every file in `git add`, never `.`, `-A`, a directory, or a glob, and check each file's own diff first. Issue a commit in a tool call of its own, after reading the result of the edit and the build it depends on: a commit sent in the same response as a failed edit, or chained after it with `;`, still runs. To edit past commits, make fixup commits and fold them in with `GIT_SEQUENCE_EDITOR=true GIT_EDITOR=true git rebase -i --autosquash <parent>`; never detach, amend, and `rebase --onto`. To change only a message, use `git revise <id> -m <message>`. When one patch of a `git am` series fails, `git am --abort` rewinds the whole series, so use `--skip` or `--quit` to keep the patches already applied. At a conflict stop, resolve and `--continue`, never `--amend`; regenerate a conflicted generated file rather than merging it by hand; never script a loop over stops. Check the branch and a clean tree first, and the commit count afterwards. Run background git work in a separate clone, and never delete a live lock file. In a repository that you only consult rather than work on, change nothing, not even with `git fetch`. After merging or rebasing a branch whose base predates a change that renamed or closed the block its hunks extend (an unreleased changelog section released since), read the merged file around those hunks: git places a hunk by its context lines, so it can apply cleanly into the wrong block, invisibly to review.
 core: true
 type: feedback
 ---
@@ -22,6 +22,23 @@ Write `git add path/to/a path/to/b`, never `git add .`, `-A`, a directory, or a 
 Check each file's own diff (`git diff <file>`) before adding it whole: an earlier edit that was interrupted, still unstaged in the same file, would ride along into an unrelated commit. To undo a wrong add, unstage with `git reset HEAD -- <path>`; never fix it by committing.
 
 In a jj checkout there is no staging: every file that is not ignored is snapshotted into the open change, so read `jj st` before each `jj commit`, and run `patch` with `--no-backup-if-mismatch`, since its `.orig` backups otherwise land in the commit. A stray that was committed is removed by deleting it in the working copy and `jj squash --into <change> -- <path>` ([[feedback_jj_workflow]]).
+
+## Commit only after reading the result of what it commits
+
+Issue a `git commit` (or an amend) in a tool call of its own, after the result of the edit and of
+the build or check that it depends on has come back and been read. Two ways of skipping that
+produced commits whose content did not match their message:
+
+- **The commit sent in the same response as the edit.** Tool calls sent together all run; one that
+  fails does not stop the others. A scripted edit failed an assertion, and the commit sent beside
+  it went through with the old text.
+- **The commit chained after the edit with `;`**, or after a pipeline whose status is a filter's.
+  The edit's script raised, the build after it still passed on the unedited tree, and the commit
+  ran.
+
+A scripted edit that asserts its own match count is the right safeguard only if something waits
+for it. If such a commit has happened, say so, apply the edit, and amend, before anything is
+pushed.
 
 ## Rewriting history
 
