@@ -1,6 +1,6 @@
 ---
 name: Write durable prose in the readable conversational register — short sentences, punctuation where a reader would pause, and lists that say what they are
-description: Agents tend to write comments, docs, and commit messages in a compressed register (long sentences, nested qualifiers, noun stacks, undefined terms) although their conversational explanations read well. Draft durable prose as you would explain it aloud, and where a readable explanation already exists in the session, transplant it rather than re-deriving a compressed version. Put one idea in each sentence, define each term at first use, define notation in its own sentence before the statement that uses it (unless a notation section already covers it), give a definition by itself with remarks and comparisons after it, and keep parentheses at most one level deep. Before each commit, PR body, or posted comment, check with `~/.claude/long-sentences` for sentences over about 30 words, runs of over 25 words without punctuation, and two semicolons in one sentence. Read what it flags before committing or posting; it is not a gate. Then read each flagged sentence for its subject-verb distance: more than about 10-12 words of modifier between them needs a comma or a split. Use parentheses for an aside that the sentence can lose, and em-dashes for one that the argument needs. Mark a list as exhaustive or as examples ("e.g."), keep its entries uniform, and separate items with semicolons when they contain commas. A commit message gives what changed and the one operative reason, with its body wrapped at about 72 columns and its subject within 72 characters. A purely cosmetic commit needs only a line or two.
+description: Agents tend to write comments, docs, and commit messages in a compressed register (long sentences, nested qualifiers, noun stacks, undefined terms) although their conversational explanations read well. Draft durable prose as you would explain it aloud, and where a readable explanation already exists in the session, transplant it rather than re-deriving a compressed version. Put one idea in each sentence, define each term at first use, define notation in its own sentence before the statement that uses it (unless a notation section already covers it), give a definition by itself with remarks and comparisons after it, say what a newly introduced thing is before what it is not (a leading "It is not an X." is uninterpretable to a reader who is just meeting the term), and keep parentheses at most one level deep. Before each commit, PR body, or posted comment, check with `~/.claude/long-sentences` for sentences over about 30 words, runs of over 25 words without punctuation, and two semicolons in one sentence. Read what it flags before committing or posting; it is not a gate. Then read each flagged sentence for its subject-verb distance: more than about 10-12 words of modifier between them needs a comma or a split. Use parentheses for an aside that the sentence can lose, and em-dashes for one that the argument needs. Mark a list as exhaustive or as examples ("e.g."), keep its entries uniform, and separate items with semicolons when they contain commas. A commit message gives what changed and the one operative reason, with its body wrapped at about 72 columns and its subject within 72 characters. A purely cosmetic commit needs only a line or two.
 core: true
 type: feedback
 ---
@@ -69,6 +69,18 @@ as if the second followed from the first: one paragraph gave a scheme's figure r
 computation for another scheme, and the reader took the one to depend on the other. Where a text
 walks through families, components, or cases in turn, give each its own paragraph, and keep one
 paragraph only where it compares them.
+
+## Say what a thing is before what it is not
+
+When introducing a term, say what it is, in positive terms, before denying anything of it. A
+sentence such as "It is not an X." cannot be interpreted by a reader who is only now meeting the
+term, and it answers a confusion that the reader may never have had. A user, on a docstring in which
+the paragraph after a definition opened that way: "Explain what it is before what it isn't. A reader
+may find the opposite order distracting (and it's an LLMism)", and the main reason is that "the
+statement is uninterpretable to a reader who is being introduced to the term". Usually the denial
+can go altogether: state the positive fact that makes it unnecessary. Where the contrast is needed,
+put it after the positive account. So check the sentence after each new definition, and each
+docstring's opening, for a leading "is not".
 
 ## Smaller points
 
