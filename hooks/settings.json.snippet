@@ -54,6 +54,22 @@
           {
             "type": "command",
             "command": "exec ~/.claude/check-heredoc.sh"
+          },
+          {
+            "type": "command",
+            "command": "exec ~/.claude/check-search-scope.sh"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "*",
+        "_shannon": true,
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec ~/.claude/subagent-card.sh"
           }
         ]
       }

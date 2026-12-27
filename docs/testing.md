@@ -29,6 +29,8 @@ Shannon ships several hook scripts in `hooks/`:
 - `check-tmp-path.sh` — `PreToolUse` hook for the `Bash` tool that reminds the agent about path conventions, in particular not to use the global `/tmp`.
 - `check-portable-commands.sh` — `PreToolUse` hook for the `Bash` tool that denies a command invoking, in command position, a platform-native tool from a native/preferred table (seeded with `sed`/`gsed`) when the preferred implementation is installed under another name and is a different binary.
 - `check-heredoc.sh` — `PreToolUse` hook for the `Bash` tool that denies a command with more than one here-document, denies an unquoted here-document whose body contains a backtick or `$(`, and reminds when a command follows a here-document's terminator.
+- `check-search-scope.sh` — `PreToolUse` hook for the `Bash` tool that denies a recursive search rooted at a home directory, at `/`, or at a shared or system directory.
+- `subagent-card.sh` — `SubagentStart` hook that adds a short card of the standing safety rules to every subagent's context.
 - `session-start.sh` — `SessionStart` / `PostCompact` hook that emits the memory-re-read reminder and reports the corpus size.
 - `save-session.sh` — `PreCompact` hook that snapshots the current transcript to `<project>/keep/`.
 
@@ -167,6 +169,54 @@ The script inspects `.tool_input.command` for here-documents and makes three che
 
 Known limitations, not tested: a `case` pattern's closing parenthesis is taken for the end of a subshell, which matters only if a here-document follows it inside double quotes; a here-document inside a backtick substitution within double quotes is not seen; and two subshells opened together, as `((`, are taken for arithmetic, so a here-document inside them is not seen.
 
+### `check-search-scope.sh`
+
+The script inspects `.tool_input.command` for a recursive search: `find`, `grep -r`, `rgrep`, `rg`, or `fd`. If the search is rooted at a home directory, at `/`, or at a shared or system directory, it emits a `permissionDecision: deny`. It drops the bodies of here-documents, and splits the rest into simple commands and words, with quoted text kept together. It looks at each simple command's first word after assignments and wrappers. Hooks from the settings file run for a subagent's tool calls too, so the denial binds a subagent as well as the main session.
+
+| Case | `.tool_input.command` | Expected |
+|---|---|---|
+| From the root | `find / -name foo` | deny, naming `find /` |
+| From a home directory, with a depth limit | `find /Users/someone -maxdepth 6 -type f -name "zip-0274*"` | deny (a depth limit does not change it) |
+| From `~`, `~/`, a quoted `$HOME`, `${HOME}` | `find ~ -name foo` and the like | deny |
+| From a shared or system directory | `find /tmp …`, `find /private/tmp …`, `find /etc …` | deny |
+| A glob over home directories | `find /Users/* -name foo` | deny |
+| A root as a later path, or after `-L` | `find . /usr -name foo`, `find -L / -name foo` | deny |
+| By full path | `/usr/bin/find / -name foo` | deny |
+| The two searches that a subagent ran | two `find /Users/someone -maxdepth …` joined by `;`, each piped to `head` | deny |
+| Inside the project | `find . -name foo`, `find -name foo`, `find ~/project/src -name "*.rs"` | exit 0, no output |
+| The harness's own scratch directory | `find /tmp/claude-501/session/scratchpad -name foo` | exit 0, no output |
+| A root as the argument of a test | `find . -newer / -name foo` | exit 0, no output |
+| Recursive grep from a root | `grep -r needle /`, `grep -rn needle ~`, `grep -R needle /Users/someone`, `grep --recursive needle /etc`, `rgrep needle /usr` | deny |
+| `rg` and `fd` from a root | `rg needle $HOME`, `fd needle /` | deny |
+| A grep that is not recursive | `grep needle /etc/hosts`, `grep -n needle /etc` | exit 0, no output |
+| Recursive grep inside the project | `grep -rn needle .`, `grep -r needle ~/project`, `rg needle` | exit 0, no output |
+| Recursive grep on a command substitution's output | `grep -rn needle $(git rev-parse --show-toplevel)` | exit 0, no output |
+| After `&&`, after a pipe, on a later line | `cd src && find / -name foo` and the like | deny |
+| After an assignment and a wrapper, or inside `if` | `LC_ALL=C sudo find / -name foo`, `if find / -name foo; then …` | deny |
+| Inside an unquoted `$( )` or backticks | `files=$(find ~ -name foo)` | deny |
+| Continued over a backslash and a newline | `find \` newline `/ -name foo` | deny |
+| Words of a search inside a quoted string | `echo "do not run find / -name foo; it is slow"` | exit 0, no output |
+| Words of a search inside a here-document | `cat >> notes.md <<'EOF'` with `find / -name foo` in the body | exit 0, no output |
+| A search after a here-document's terminator | the same, then `find / -name foo` | deny |
+| A here-string | `cat <<<EOF` newline `find / -name foo` | deny (the here-string is not taken for a here-document) |
+| A command that only names `find` | `echo find /` | exit 0, no output |
+| Missing `command` field, malformed JSON, empty input | | exit 0, no output (must never block the Bash tool) |
+
+Known limitations, not tested: a search inside a double-quoted `$( )`, inside a string given to `bash -c` or `xargs`, or inside a script file. Other ways of walking a tree, such as `ls -R` or `du`, are not looked for.
+
+### `subagent-card.sh`
+
+The script prints the same JSON whatever is on stdin: `hookSpecificOutput` with `hookEventName` `SubagentStart` and the card of standing rules as `additionalContext`. A subagent starts from its brief alone, without the memories, and the built-in Explore and Plan agents do not load `CLAUDE.md` either.
+
+| Case | stdin | Expected |
+|---|---|---|
+| A SubagentStart payload | `{"hook_event_name": "SubagentStart", "agent_type": "Explore"}` | exit 0; the event name and a card that is not empty |
+| The card's content | `{}` | each of the seven rules is present |
+| The card's length | `{}` | at most 160 words |
+| Any input | a payload, `not json at all`, empty | the same output each time, exit 0 |
+
+Not tested here: that the harness delivers the card to a subagent. That needs a live session.
+
 ### `session-start.sh`
 
 | Case | Setup | Expected |
@@ -234,6 +284,8 @@ shannon/
 │   ├── check-tmp-path.bats
 │   ├── check-portable-commands.bats
 │   ├── check-heredoc.bats
+│   ├── check-search-scope.bats
+│   ├── subagent-card.bats
 │   ├── install.bats
 │   ├── long-sentences.bats
 │   ├── rewrap-check.bats
@@ -247,7 +299,7 @@ shannon/
         └── test.yml
 ```
 
-`check-memory-synthesis.bats`, `check-tmp-path.bats`, `check-heredoc.bats`, and `check-portable-commands.bats` use inline payloads (no fixture files); the last builds its stub-and-symlink PATH in `setup()` under `$BATS_TEST_TMPDIR`. `session-start.bats` builds its memory-corpus and project-context directories dynamically in `setup()`, scoped to `$BATS_TEST_TMPDIR` and shrunk via `SHANNON_CONTEXT_SIZE=1000`. `install.bats` runs the installer against a per-test `CLAUDE_DIR` under `$BATS_TEST_TMPDIR`. `rewrap-check.bats` commits each case in a fresh git repository under `$BATS_TEST_TMPDIR`, edits it, and runs the script on the edit. `long-sentences.bats` feeds prose on standard input. Only `save-session.bats` needs a checked-in fixture (`valid-transcript.jsonl`) so the round-trip can be verified deterministically.
+`check-memory-synthesis.bats`, `check-tmp-path.bats`, `check-heredoc.bats`, `check-search-scope.bats`, `subagent-card.bats`, and `check-portable-commands.bats` use inline payloads (no fixture files); the last builds its stub-and-symlink PATH in `setup()` under `$BATS_TEST_TMPDIR`. `session-start.bats` builds its memory-corpus and project-context directories dynamically in `setup()`, scoped to `$BATS_TEST_TMPDIR` and shrunk via `SHANNON_CONTEXT_SIZE=1000`. `install.bats` runs the installer against a per-test `CLAUDE_DIR` under `$BATS_TEST_TMPDIR`. `rewrap-check.bats` commits each case in a fresh git repository under `$BATS_TEST_TMPDIR`, edits it, and runs the script on the edit. `long-sentences.bats` feeds prose on standard input. Only `save-session.bats` needs a checked-in fixture (`valid-transcript.jsonl`) so the round-trip can be verified deterministically.
 
 ## CI
 
