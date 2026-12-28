@@ -60,11 +60,13 @@ passed() {
 }
 
 @test "find from a quoted \$HOME is denied" {
+    # shellcheck disable=SC2016  # the payload is text that the hook reads
     run feed_cmd 'find "$HOME" -name foo'
     denied
 }
 
 @test "find from \${HOME} is denied" {
+    # shellcheck disable=SC2016  # the payload is text that the hook reads
     run feed_cmd 'find ${HOME} -type d'
     denied
 }
@@ -172,6 +174,7 @@ passed() {
 }
 
 @test "rg from \$HOME is denied" {
+    # shellcheck disable=SC2016  # the payload is text that the hook reads
     run feed_cmd 'rg needle $HOME'
     denied
 }
@@ -202,6 +205,7 @@ passed() {
 }
 
 @test "grep -r on the output of a command substitution passes" {
+    # shellcheck disable=SC2016  # the payload is text that the hook reads
     run feed_cmd 'grep -rn needle $(git rev-parse --show-toplevel)'
     passed
 }
@@ -234,11 +238,13 @@ passed() {
 }
 
 @test "a search inside an unquoted command substitution is denied" {
+    # shellcheck disable=SC2016  # the payload is text that the hook reads
     run feed_cmd 'files=$(find ~ -name foo)'
     denied
 }
 
 @test "a search inside backticks is denied" {
+    # shellcheck disable=SC2016  # the payload is text that the hook reads
     run feed_cmd 'files=`find /tmp -name foo`'
     denied
 }
