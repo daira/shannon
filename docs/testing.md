@@ -249,6 +249,8 @@ Not tested here: that the harness delivers the card to a subagent. That needs a 
 
 `install.sh` is tested end to end. Each test runs the installer with `CLAUDE_DIR` pointing at a fresh directory under `$BATS_TEST_TMPDIR` (the installer's destination override), so the real `~/.claude` is never touched, and asserts on the exit code, the report lines, and the files placed. One hook script and one seed memory serve as spot checks; the installer treats every file of a kind the same way.
 
+The installer recognizes Shannon's hooks in an existing `settings.json` by their commands. `hooks/settings-history.json` records each command that an earlier version of the snippet registered and the current one does not. A superseded command is recorded with the command that replaces it, and a retired command with no replacement. The rules of the merge are in the comment above it in `install.sh`.
+
 ### `install.sh`
 
 | Case | Setup and invocation | Expected |
@@ -257,14 +259,23 @@ Not tested here: that the harness delivers the card to a subagent. That needs a 
 | Unknown option | `install.sh --bogus` | exit 2, "unknown option" and the usage on stderr |
 | Fresh copy install | empty destination; `install.sh` | exit 0; hook scripts, `jsonl-to-md.py`, the utility scripts in `bin/`, seed memories, and `CLAUDE.md` are regular files identical to their sources, and the utility scripts are executable; `settings.json` is the snippet verbatim; "installed (copy):" lines and the copy-mode notes |
 | Fresh link install | empty destination; `install.sh --link` | exit 0; the destinations are symlinks to the checkout's files; "installed (link):" lines and the link-mode notes |
-| Second run | after a copy install; `install.sh` | exit 0; every file reported "skip (exists):" and nothing installed; the settings are re-merged ("update (shannon-managed):" per matcher, "ok (already set):" per env key) with a backup of the previous `settings.json` |
+| Second run | after a copy install; `install.sh` | exit 0; every file reported "skip (exists):" and nothing installed; the settings are re-merged ("ok:" per matcher, "ok (already set):" per env key) with a backup of the previous `settings.json` |
 | `--dry-run` | empty destination; `install.sh --dry-run` | exit 0, "[dry-run]" lines for the directories, the copies, and the snippet; nothing created |
 | Broken symlink, no `--force` | the destination hook is a symlink to a missing target; `install.sh` | exit 0, "skip (BROKEN symlink): ... re-run with --force to repair" on stderr; the broken link remains |
 | `--force --link` on a broken symlink | as above; `install.sh --link --force` | exit 0; the link now points at the checkout's file |
 | `--force` on a mis-pointed symlink | the destination hook links to another existing file; `install.sh --link --force` | exit 0; the link is replaced; its old target is untouched |
 | `--force` on a regular file | the destination seed memory holds user edits; `install.sh --force` | exit 0, "backed up:" line; exactly one `<file>.bak.<timestamp>` holding the edits; the destination now equals the seed |
 | `--force --dry-run` | as above; `install.sh --force --dry-run` | exit 0, "[dry-run] mv ... (backup before replace)" and "[dry-run] cp ..." lines; the file and the rest of the destination unchanged |
-| Settings merge with user customizations | a `settings.json` with a user `PreToolUse`/`Bash` entry (no `_shannon` marker), `GIT_EDITOR` set to another value, and an unrelated key; `install.sh` | exit 0; "append:" for the other events and for `GIT_SEQUENCE_EDITOR`, "skip (user-customized):" for the Bash entry and for `GIT_EDITOR`; the result keeps the user's entry, values, and unrelated key, gains Shannon's marked entries, and the previous file is backed up |
+| Settings merge with user customizations | a `settings.json` with a user's command in a `PreToolUse`/`Bash` entry, `GIT_EDITOR` set to another value, and an unrelated key; `install.sh` | exit 0; "append:" for the other events and for `GIT_SEQUENCE_EDITOR`, "add:" for Shannon's Bash commands, "skip (user-customized):" for `GIT_EDITOR`; the user's command stays first in its entry, with Shannon's after it in the snippet's order; the result keeps the user's values and unrelated key, and the previous file is backed up |
+| Entries without a tag | the snippet as the settings, without its `SubagentStart` entry and its last Bash command; `install.sh`, twice | exit 0; "add:" for that command, "append:" for that entry, and "ok:" for the rest; the hooks equal the snippet's; the second run changes nothing |
+| Two entries with one matcher | a Bash entry with a user's command, then the snippet's Bash entry without its last command; `install.sh` | exit 0; "add:" for that command alone; the user's entry is as it was, and the second entry equals the snippet's |
+| A superseded command, replacement in another entry | `PreCompact` entries: `*` with the current command, `manual` with a superseded command, and `*` with that superseded command; `install.sh` | exit 0, "remove (superseded):"; the third entry is gone, and the `manual` entry is as it was |
+| A superseded command, replacement absent | a `PreCompact`/`*` entry with a user's command, a superseded command that has a `timeout`, and another user's command; `install.sh` | exit 0, "update:"; the replacement is where the superseded command was, with its `timeout`, between the user's two commands |
+| A superseded command, replacement in the same entry | a `PreCompact`/`*` entry with both superseded commands and the current one; `install.sh` | exit 0, "remove (superseded):"; the entry has the current command alone |
+| The earlier scheme's tag | the snippet as the settings, with `"_shannon": true` on its `PreToolUse` entries; `install.sh` | exit 0; the settings do not have a `_shannon` field anywhere |
+| A retired command | a scratch checkout with a snippet and a history of its own, where the history retires one command under `Stop`/`*` and one under `PreToolUse`/`Bash`; settings with both, a user's command in the Bash entry, and the second command again under the matcher `Read` | exit 0, "remove (retired):" for each; the `Stop` event is gone, the Bash entry keeps the user's command, and the `Read` entry is as it was |
+| The history against the snippet | `hooks/settings-history.json` and `hooks/settings.json.snippet` | each record's replacement is a command that the snippet registers for that event and matcher, and a record's own command is never one |
+| The history against git | every committed version of the snippet | each command that a version registers is in the snippet or in the history; skipped outside a git checkout and in a shallow clone, except in CI, where it then fails |
 | Missing `jq` | an existing `settings.json`; a PATH holding only `bash`, `dirname`, `mkdir`, `cp`, and `cat`; `install.sh` | exit 1, "jq is required to merge" on stderr |
 
 Not covered: the symlink-support probe failing (it needs a filesystem without symlinks), and a checkout missing one of `hooks/`, `memory-seed/`, or `claude-md/`.
@@ -303,7 +314,7 @@ shannon/
 
 ## CI
 
-`.github/workflows/test.yml` runs on a push to `main` and on every pull request. It installs bats, jq, and shellcheck, runs every suite under `tests/`, and then fails if any suite failed. `tests/shellcheck.bats` runs shellcheck over every shell script and bats suite, so a finding of any severity fails CI.
+`.github/workflows/test.yml` runs on a push to `main` and on every pull request. It checks out the whole history, which one of the installer's tests reads. It installs bats, jq, and shellcheck, runs every suite under `tests/`, and then fails if any suite failed. `tests/shellcheck.bats` runs shellcheck over every shell script and bats suite, so a finding of any severity fails CI.
 
 ## Shannon scripts vs `~/.claude/` scripts
 

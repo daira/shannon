@@ -81,6 +81,7 @@ shannon/
 │   └── CLAUDE.example.md           template installed to ~/.claude/CLAUDE.md
 ├── hooks/
 │   ├── settings.json.snippet       JSON merged into ~/.claude/settings.json
+│   ├── settings-history.json       the commands that earlier snippets registered
 │   └── *.sh, *.py                  hook and utility scripts; see each script's header
 ├── memory-seed/                    universal meta-rules, sanitized
 └── docs/                           philosophy + extension guide
@@ -92,6 +93,15 @@ shannon/
   multi-line hook bodies in `settings.json` — heredocs and apostrophes
   inside JSON are fragile. The installer's job is to copy scripts and merge
   a small JSON snippet that references them.
+- **A command that leaves the snippet goes into the history.** The
+  installer recognizes Shannon's hooks in a user's `settings.json` by
+  their commands. So when a command in `hooks/settings.json.snippet`
+  changes or is removed, record the old command in
+  `hooks/settings-history.json`, with the command that replaces it (or
+  `null`). If an earlier record named the old command as its
+  replacement, point that record at the new one. `tests/install.bats`
+  checks both files against each other, and against every committed
+  version of the snippet.
 - **Hook path-matching: in the script vs the `if` field.** When a
   `PreToolUse` (or similar) hook should only act on certain paths, decide
   where the path match lives by asking *"is there still something useful

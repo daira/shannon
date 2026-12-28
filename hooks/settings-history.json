@@ -1,0 +1,16 @@
+{
+  "superseded": [
+    {
+      "event": "PreCompact",
+      "matcher": "*",
+      "command": "transcript=$(jq -re '.transcript_path') && exec ~/.claude/save-session.sh \"$transcript\"",
+      "by": "transcript=$(jq -re '.transcript_path') && ~/.claude/save-session.sh \"$transcript\" --include-thinking && exec ~/.claude/pre-compact.sh"
+    },
+    {
+      "event": "PreCompact",
+      "matcher": "*",
+      "command": "transcript=$(jq -re '.transcript_path') && exec ~/.claude/save-session.sh \"$transcript\" --include-thinking",
+      "by": "transcript=$(jq -re '.transcript_path') && ~/.claude/save-session.sh \"$transcript\" --include-thinking && exec ~/.claude/pre-compact.sh"
+    }
+  ]
+}
