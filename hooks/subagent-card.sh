@@ -14,8 +14,13 @@
 # feedback_kill_by_pid.md, and feedback_repo_scratch_dirs.md. Keep it short: it
 # is read by every subagent, and the main session has the reasons.
 #
-# The card asks. `check-search-scope.sh` enforces its first rule, for
-# subagents and the main session alike.
+# The rules are defaults for a subagent that was told nothing more. The card
+# says so: the agent that writes a brief may override any of them, by saying
+# so in the brief.
+#
+# The card simply asks. `check-search-scope.sh` denies the searches of its
+# first rule, for subagents and the main session alike, whatever a brief says.
+# That hook is a guard against a slip, and not a security mechanism.
 #
 # Always exits 0, whatever is on stdin, and prints the same JSON each time. A
 # SubagentStart hook cannot block a subagent, and this one must never fail
@@ -26,8 +31,8 @@
 
 set -uo pipefail  # NOT -e: always exit 0
 
-card='Standing rules for this task:
-1. Search and read only inside the directories that your brief names. Never run find, grep -r, rg, or a glob rooted at a home directory, /, /tmp, or a system directory. If you need something from elsewhere, say so in your report.
+card='Standing rules for this task. They are defaults: the agent that wrote your brief may override any of them, by telling you explicitly in the brief to do what the rule forbids. Where the brief does not, keep to the rule, and if the task seems to need an exception, say so in your report.
+1. Search and read only inside the directories that your brief names. Never run find, grep -r, rg, or a glob rooted at a home directory, /, /tmp, or a system directory. A hook denies such a search even where a brief allows it.
 2. Change nothing unless your brief says to: no edits, no installs, and no change to any git state, not even a fetch.
 3. Never delete: no rm -rf, no git clean, no reset --hard, no branch deletion.
 4. No network and no credentials beyond what your brief names. Never print a secret.

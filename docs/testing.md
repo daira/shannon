@@ -212,10 +212,11 @@ The script prints the same JSON whatever is on stdin: `hookSpecificOutput` with 
 |---|---|---|
 | A SubagentStart payload | `{"hook_event_name": "SubagentStart", "agent_type": "Explore"}` | exit 0; the event name and a card that is not empty |
 | The card's content | `{}` | each of the seven rules is present |
-| The card's length | `{}` | at most 160 words |
+| The override | `{}` | the card says that the agent that wrote the brief may override any rule by saying so explicitly, what to do where the brief does not, and that a hook still denies the searches of the first rule |
+| The card's length | `{}` | at most 200 words |
 | Any input | a payload, `not json at all`, empty | the same output each time, exit 0 |
 
-Not tested here: that the harness delivers the card to a subagent. That needs a live session.
+Not tested here: that the harness delivers the card to a subagent. That needs a live session. It was checked by hand: subagents of three types (Explore, general-purpose, and Plan) quoted the card in full. It reaches a subagent after its brief, on a line that begins `SubagentStart hook additional context:`.
 
 ### `session-start.sh`
 
