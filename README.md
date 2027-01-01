@@ -73,10 +73,11 @@ doesn't apply— but they need different fixes.
 - **Idempotent installer** — `./install.sh` is non-destructive:
   existing hook and utility scripts, seed memories, and `CLAUDE.md` at
   the destination are left in place (skipped, with a report). `settings.json`
-  is deep-merged: Shannon-managed entries (tagged with `_shannon: true`
-  in the snippet) are updated in place, new entries are appended, and
-  any user-customized entries at a matching event/matcher are left
-  untouched with a warning.
+  is merged. The installer recognizes Shannon's hooks by their commands.
+  It adds each command that the settings lack, replaces or removes a
+  command that an earlier version of Shannon registered, and leaves
+  every other command as it is. So a hook of Shannon's that was removed
+  from the settings by hand comes back at the next install.
 
 - **`bin/rewrap-check`** — for the agent to run on its own edits. It
   flags the paragraphs of Markdown, reStructuredText, and source

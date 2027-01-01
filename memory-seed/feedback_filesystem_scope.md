@@ -1,6 +1,6 @@
 ---
 name: Search only relevant project directories; outside them, read only known paths, and never scan system directories or /tmp
-description: Search only within project directories known to be relevant to the current task. Never `find /`, `grep -r /`, or a wide glob over `/tmp`, `/home`, `/etc`, `/usr`, `/var`, or another user's home, even with `--maxdepth`. The walk is costly, and its output exposes system state unrelated to the task. `/tmp` is shared with other processes and sessions, so its matches are usually false positives. Read a path that a tool reported by that exact path rather than searching for it. Reading a known path outside the project is fine for memory files, an executable found with `which` or `command -v`, and a conventional config file that the task needs. One that can hold secrets or host details needs the user's consent. Only an explicit system-administration request justifies a wider search. Where to write files instead: feedback_repo_scratch_dirs.
+description: Search only within project directories known to be relevant to the current task. Never `find /`, `grep -r /`, or a wide glob over `/tmp`, `/home`, `/etc`, `/usr`, `/var`, or another user's home, even with `--maxdepth`. The walk is costly, and its output exposes system state unrelated to the task. `/tmp` is shared with other processes and sessions, so its matches are usually false positives. Read a path that a tool reported by that exact path rather than searching for it. Reading a known path outside the project is fine for memory files, an executable found with `which` or `command -v`, and a conventional config file that the task needs. One that can hold secrets or host details needs the user's consent. Only an explicit system-administration request justifies a wider search. A subagent has only its brief, so state the search scope there. Where to write files instead: feedback_repo_scratch_dirs.
 core: true
 type: feedback
 ---
@@ -26,6 +26,8 @@ Even with consent, avoid a command that would show secrets in its output, unless
 **An explicit system-administration request** ("check the mounts", "find what is listening on port 8080") is the one case that can justify a search beyond the project. The user is then aware of its scope, and takes responsibility for it.
 
 When it is not clear whether a path counts as inside a relevant project directory, ask before searching.
+
+**A subagent does not have this rule.** A delegated agent starts with only its brief. So state the scope in the brief: the directories that it may search, and that it must not scan a home directory or look for other checkouts. If it needs something outside them, it should say so in its report. A subagent that was given file paths alone ran `find` over the user's home directory, for a document that it wanted and had not been pointed to.
 
 **How to apply:**
 

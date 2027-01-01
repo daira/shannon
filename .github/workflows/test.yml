@@ -12,10 +12,13 @@ jobs:
   bats:
     runs-on: ubuntu-latest
     steps:
+      # The whole history: tests/install.bats reads every committed version of the settings
+      # snippet. With $CI set, as here, that test fails rather than skips in a shallow clone.
       - name: Check out the repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       # tests/shellcheck.bats runs shellcheck over every shell script and suite. With $CI set, as
       # here, it fails rather than skips if shellcheck is missing.

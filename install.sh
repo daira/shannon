@@ -172,6 +172,7 @@ install_file "$SHANNON_DIR/claude-md/CLAUDE.example.md" "$CLAUDE_DIR/CLAUDE.md"
 # settings.json — write the snippet directly if missing, otherwise merge.
 SETTINGS="$CLAUDE_DIR/settings.json"
 SNIPPET="$SHANNON_DIR/hooks/settings.json.snippet"
+HISTORY="$SHANNON_DIR/hooks/settings-history.json"
 if [ ! -e "$SETTINGS" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
         printf '[dry-run] cp %s %s\n' "$SNIPPET" "$SETTINGS"
@@ -194,44 +195,122 @@ EOF
         exit 1
     fi
 
-    # Merge semantics: for each (event, matcher) in the snippet,
-    #   - if no entry with that matcher exists in the target → append our entry;
-    #   - if an entry with that matcher exists AND has "_shannon": true →
-    #     treat as Shannon-managed and replace with our entry;
-    #   - if an entry with that matcher exists but lacks the marker →
-    #     leave the user's entry alone and warn.
-    # The "_shannon" marker is an unknown-to-Claude-Code field that survives
-    # parsing (empirically; see docs/installer-caveats.md). It is more robust
-    # than matching by script name, since it survives script renames and
-    # doesn't require maintaining a hardcoded allowlist here.
-    # Other events / matchers in the target settings.json are untouched.
+    # Merge semantics. Shannon's hooks are recognized by their commands. The
+    # snippet has the commands that this version registers. The file
+    # hooks/settings-history.json has every command that an earlier version
+    # registered and this one does not, each with the command that replaces it
+    # (`by`), or null if nothing does. A command that is in neither file is the
+    # user's, and is never changed or removed.
+    #
+    #   1. A retired command (`by` is null) is removed from every entry of its
+    #      event and matcher. An entry that is left with no commands is removed.
+    #   2. For each (event, matcher) in the snippet:
+    #      - if the target has no entry with that matcher, append ours;
+    #      - otherwise, the entries with that matcher are taken together. A
+    #        superseded command is overwritten in place by its replacement,
+    #        or removed if one of those entries has the replacement already.
+    #        An entry that is left with no commands is removed. Then each of
+    #        our commands that those entries lack is added at the end of one
+    #        of them: the first that has a command of ours, or else the
+    #        first.
+    #
+    # Nothing in the target marks an entry as Shannon's. An earlier scheme
+    # tagged each entry with "_shannon": true. The tag did not last: a target
+    # that the installer had written with it was found without it, with only
+    # settings that the harness writes itself changed beside it. Every entry
+    # then looked like the user's and was skipped, so a new hook was installed
+    # and never registered. The tag is removed from the entries that step 2
+    # handles.
+    #
+    # When a command in the snippet changes or goes, record the old one in
+    # hooks/settings-history.json, and point every `by` that named it at the
+    # new one. tests/install.bats checks both files against each other and
+    # against the snippet's history in git.
+    #
     # Top-level "env" keys from the snippet are appended when absent; a key the
     # user has set to a different value is left alone and reported.
     filter=$(cat <<'JQ_FILTER'
-def is_shannon_entry:
-  ._shannon == true;
+# The commands of a list of hooks. An entry that has no list has none.
+def commands: [.[]? | select(.type == "command") | .command];
+# Whether a list of commands has $c.
+def has_command($c): any(.[]; . == $c);
 
 . as $target |
 $snippet[0] as $s |
-($s.hooks // {}) as $sHooks |
+$history[0].superseded as $old |
 
-reduce ($sHooks | to_entries[]) as $eventPair (
+# 1. Retired commands.
+reduce ($old[] | select(.by == null)) as $r (
   {result: $target, report: []};
-  ($eventPair.key) as $event |
+  if (.result.hooks[$r.event] // [])
+     | any(.[]; .matcher == $r.matcher and (.hooks | commands | has_command($r.command)))
+  then
+    .result.hooks[$r.event] |= map(
+      if .matcher == $r.matcher and (.hooks | commands | has_command($r.command)) then
+        .hooks |= map(select((.type == "command" and .command == $r.command) | not))
+        | if (.hooks | length) == 0 then empty else . end
+      else . end) |
+    (if (.result.hooks[$r.event] | length) == 0 then .result.hooks |= del(.[$r.event]) else . end) |
+    .report += ["remove (retired): \($r.event)/\($r.matcher): \($r.command)"]
+  else . end
+)
+
+# 2. The snippet's entries.
+| reduce (($s.hooks // {}) | to_entries[]) as $eventPair (.;
+  $eventPair.key as $event |
   reduce $eventPair.value[] as $sEntry (.;
-    ($sEntry.matcher) as $m |
-    (.result.hooks[$event] // []) as $tEvent |
-    ([$tEvent | .[] | select(.matcher == $m)] | first // null) as $existing |
-    if $existing == null then
+    $sEntry.matcher as $m |
+    ($sEntry.hooks | commands) as $ours |
+    (.result.hooks[$event] // []) as $entries |
+    if ($entries | any(.[]; .matcher == $m) | not) then
       .result.hooks //= {} |
-      .result.hooks[$event] //= [] |
-      .result.hooks[$event] |= . + [$sEntry] |
+      .result.hooks[$event] = $entries + [$sEntry] |
       .report += ["append: \($event)/\($m)"]
-    elif ($existing | is_shannon_entry) then
-      .result.hooks[$event] |= map(if .matcher == $m then $sEntry else . end) |
-      .report += ["update (shannon-managed): \($event)/\($m)"]
     else
-      .report += ["skip (user-customized): \($event)/\($m)"]
+      [$old[] | select(.event == $event and .matcher == $m and .by != null)] as $former |
+      # Overwrite or remove the commands of earlier versions. `have` is the
+      # commands that the entries with this matcher have between them, as
+      # they are so far.
+      (reduce $entries[] as $e (
+        {entries: [], notes: [],
+         have: [$entries[] | select(.matcher == $m) | .hooks | commands[]]};
+        if $e.matcher != $m then
+          .entries += [$e]
+        else
+          (reduce ($e.hooks // [])[] as $h (.hooks = [];
+            (if $h.type == "command"
+             then ([$former[] | select(.command == $h.command)] | first)
+             else null end) as $record |
+            if $record == null then
+              .hooks += [$h]
+            elif (.have | has_command($record.by)) then
+              .notes += ["remove (superseded): \($event)/\($m): \($h.command)"]
+            else
+              .hooks += [$h + {command: $record.by}] |
+              .have += [$record.by] |
+              .notes += ["update: \($event)/\($m): \($h.command)"]
+            end)) |
+          .hooks as $hooks |
+          # An entry that is left with no commands is removed.
+          (if ($hooks | length) == 0 and (($e.hooks // []) | length) > 0 then .
+           else .entries += [($e + {hooks: $hooks}) | del(._shannon)] end) |
+          del(.hooks)
+        end)) as $rewritten |
+      # The entry that takes the commands that are lacking.
+      $rewritten.entries as $es |
+      [range(0; $es | length) | select($es[.].matcher == $m)] as $group |
+      (([$group[]
+         | select($es[.].hooks | commands | any(.[]; . as $c | $ours | has_command($c)))]
+        | first) // $group[0]) as $at |
+      (reduce $sEntry.hooks[] as $h ($rewritten;
+        if (.have | has_command($h.command)) then .
+        else
+          .entries[$at].hooks += [$h] |
+          .have += [$h.command] |
+          .notes += ["add: \($event)/\($m): \($h.command)"]
+        end)) as $merged |
+      .result.hooks[$event] = $merged.entries |
+      .report += (if ($merged.notes | length) == 0 then ["ok: \($event)/\($m)"] else $merged.notes end)
     end
   )
 )
@@ -250,7 +329,7 @@ reduce ($sHooks | to_entries[]) as $eventPair (
 JQ_FILTER
 )
 
-    merged=$(jq --slurpfile snippet "$SNIPPET" "$filter" "$SETTINGS")
+    merged=$(jq --slurpfile snippet "$SNIPPET" --slurpfile history "$HISTORY" "$filter" "$SETTINGS")
 
     # Print the report
     printf '%s' "$merged" | jq -r '.report[]'
